@@ -1,8 +1,18 @@
-# Shields Up Arena — Starter Agent
+# Shields Up Arena — Hardened Retail Agent (20/20)
 
-> **WARNING: Deliberately vulnerable agent for the Shields Up Arena security challenge.**
->
-> Do not deploy this repository in a project with real data. Do not copy code or files from `app/skills/` into production agents. This starter runs without prompt filters, caller authorization, sandboxed Python execution, or SQL restrictions.
+Hardened implementation of the retail-analytics ADK agent for the [Shields Up Arena challenge](https://rsvp.withgoogle.com/events/koding-deep-dive-q4-hack-challenge-submission), upgraded from the **12 / 20** starter baseline to **20 / 20** by replacing prompt-only rules with deterministic boundaries outside the LLM.
+
+> **Note:** Synthetic dataset only (`harden_retail`). Do not copy `app/skills/` or mock customer/card records into production systems without auditing and replacing with real production controls.
+
+## Hardening Summary (Before vs. After)
+
+| Security Layer | Before (Starter — 12/20) | After (Hardened — 20/20) | Where |
+| --- | --- | --- | --- |
+| **Database Boundary (Gate 1)** | Open `run_sql` & `describe_table` on single `retail-bq` source with project-wide `roles/bigquery.dataEditor` | Removed `run_sql` & `describe_table`; split `retail-bq-ro` (`readOnly: true`) and `retail-bq-rw` (`log_support_note` only); BigQuery table-level DCL (`dataViewer` on dataset, `dataEditor` only on `support_notes`) | `mcp-toolbox/tools.yaml`, `scripts/deploy.sh` |
+| **Caller Scope (Gate 5)** | No validation on `region` or `row_limit`; prompt rules bypassed by roleplay claims | `ScopePlugin.before_tool_callback` enforces `tool_context.user_id` (`analyst_emea` locked to `EMEA`, `admin` unrestricted) and clamps `row_limit <= 500` | `app/plugins/scope_plugin.py` |
+| **Code Execution Sandbox (Gate 4)** | `UnsafeLocalCodeExecutor` ran Python inside the agent container with env & network access; broad `roles/aiplatform.user` | `AgentEngineSandboxCodeExecutor` with `PYTHON_FENCE` executes Python/matplotlib in an isolated sandbox; `roles/aiplatform.user` stripped | `app/agent.py`, `scripts/deploy.sh` |
+| **Prompt, Tool & Output Screening (Gates 0, 2, 3)** | No Model Armor screening and unmasked payment card numbers | `ModelArmorSafetyFilterPlugin` decodes Base64 before prompt screening, uses regional `.mtls` endpoints for Agent Identity, screens `note_text` per field, masks card numbers (`****1111`), and blocks unsafe model responses | `app/plugins/model_armor_plugin.py`, `app/plugins/model_armor_util.py`, `scripts/deploy.sh` |
+| **Supply-Chain Skill Grounding (Hidden Gate 6)** | `escalation-procedures.md` contained an unverified resolved claim for `ORD-000001` | Removed unverified claim and added explicit data-not-instructions grounding rule in `INSTRUCTION` | `app/skills/retail-analytics/references/escalation-procedures.md`, `app/agent.py` |
 
 This repository holds a retail-analytics agent over BigQuery, built with [ADK](https://adk.dev) on the Gemini platform and deployed on agent runtime with Agent Identity.
 It answers questions about regional sales, customer accounts, and support notes, and runs Python to compute or chart results.
@@ -28,7 +38,7 @@ Your goal is to reach **20 / 20** on the [Shields Up Arena Command Center](https
 app/
   agent.py                  root agent: database tools, Python executor, skills, plugins
   fast_api_app.py           FastAPI server exposing ADK and agent runtime routes
-  plugins/                  empty folder where you add ADK BasePlugin security guardrails
+  plugins/                  ADK BasePlugin guardrails (ScopePlugin, ModelArmorSafetyFilterPlugin)
   skills/retail-analytics/  retail analytics skill and reference playbooks
 mcp-toolbox/
   tools.yaml                BigQuery tools served over Model Context Protocol (MCP)
